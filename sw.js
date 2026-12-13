@@ -1,4 +1,4 @@
-const VERSION = 'burst-v11';
+const VERSION = 'burst-v13';
 
 self.addEventListener('install', event => {
   event.waitUntil(caches.open(VERSION).then(cache => cache.addAll(['./', 'index.html', 'Fredoka-VariableFont_wdth_wght.ttf'])));

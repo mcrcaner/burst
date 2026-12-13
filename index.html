@@ -20,8 +20,10 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 12
 button:disabled { opacity: .4; }
 button:focus-visible { outline: 2px solid #66ffc2; }
 
+body, button, input, input::placeholder { text-transform: uppercase; }
+
 .stage { position: relative; flex: 1 1 0; min-height: 180px; display: flex; align-items: center; justify-content: center; container-type: size; }
-#view, #lines, #count { width: min(100cqw, 100cqh); height: min(100cqw, 100cqh); }
+#view, #lines, #count { width: min(100cqw, 100cqh * .75); height: min(100cqh, 100cqw / .75); }
 #view { display: block; background: #111; }
 #lines, #count { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); pointer-events: none; }
 #lines { background: linear-gradient(90deg, transparent 33.1%, #fff8 33.1% 33.4%, transparent 33.4% 66.5%, #fff8 66.5% 66.8%, transparent 66.8%), linear-gradient(transparent 33.1%, #fff8 33.1% 33.4%, transparent 33.4% 66.5%, #fff8 66.5% 66.8%, transparent 66.8%); }
@@ -31,6 +33,7 @@ button:focus-visible { outline: 2px solid #66ffc2; }
 
 .panel { flex: none; display: flex; flex-direction: column; gap: 10px; min-width: 0; }
 .panel > * { flex-shrink: 0; }
+.controls button { white-space: nowrap; }
 .controls { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; justify-items: center; min-height: 88px; }
 #shutter { width: 76px; height: 76px; border-radius: 50%; background: #fff; border: 4px solid #000; box-shadow: 0 0 0 3px #fff; padding: 0; }
 #shutter:active { transform: scale(.93); }
@@ -58,7 +61,7 @@ main:has(#review-controls:not([hidden])) :is(#lines, .toggles:has(#timer)) { dis
 <body>
 <main>
   <div class="stage">
-    <canvas id="view" width="480" height="480"></canvas>
+    <canvas id="view" width="480" height="640"></canvas>
     <div id="lines" hidden></div>
     <div id="count"></div>
     <div id="message" hidden>
@@ -101,21 +104,22 @@ main:has(#review-controls:not([hidden])) :is(#lines, .toggles:has(#timer)) { dis
 
 <script>
 const SIZE = 480;
+const H = 640;
 let shotCount = 5, pace = 100, timer = 0, leaks = false, order = [], videoFile = null;
 let color = '#66ffc2', place = .5, format = 0;
 const luma = (r, g, b) => r * .3 + g * .59 + b * .11;
 const contrast = (v, amount) => (v - 128) * amount + 128;
-const edge = (x, y, w) => 1 - Math.max(0, Math.hypot(x / w - .5, y / w - .5) - .3) * 1.1;
+const edge = (x, y, w, h) => 1 - Math.max(0, Math.hypot(x / w - .5, y / h - .5) - .3) * 1.1;
 const duo = (l, dark, light) => dark.map((d, k) => d + (light[k] - d) * l / 255);
 const at = (src, w, x, y) => { const i = (y * w + x) * 4; return [src[i], src[i + 1], src[i + 2]]; };
 const maps = {};
-const kaleido = n => (r, g, b, x, y, w, src) => {
-  const map = maps[n + ':' + w] ||= Int32Array.from({ length: w * w }, (_, p) => {
-    const dx = p % w - w / 2, dy = (p / w | 0) - w / 2;
+const kaleido = n => (r, g, b, x, y, w, src, h) => {
+  const map = maps[`${n}:${w}:${h}`] ||= Int32Array.from({ length: w * h }, (_, p) => {
+    const dx = p % w - w / 2, dy = (p / w | 0) - h / 2;
     const slice = Math.PI * 2 / n, turn = ((Math.atan2(dy, dx) % slice) + slice) % slice;
     const angle = Math.min(turn, slice - turn) - Math.PI / 2, far = Math.hypot(dx, dy) * .8;
-    const clamp = v => Math.max(0, Math.min(w - 1, v | 0));
-    return (clamp(w / 2 + far * Math.sin(angle)) * w + clamp(w / 2 + far * Math.cos(angle))) * 4;
+    const clamp = (v, size) => Math.max(0, Math.min(size - 1, v | 0));
+    return (clamp(h / 2 + far * Math.sin(angle), h) * w + clamp(w / 2 + far * Math.cos(angle), w)) * 4;
   });
   const i = map[y * w + x];
   return [src[i], src[i + 1], src[i + 2]];
@@ -129,9 +133,9 @@ const FILTERS = {
   Portra: (r, g, b) => [r * .92 + 24, g * .9 + 20, b * .84 + 22],
   Superia: (r, g, b) => [contrast(r, 1.1) - 2, contrast(g, 1.08) + 8, contrast(b, 1.06) + 2],
   '800T': (r, g, b) => { const glow = Math.max(0, luma(r, g, b) - 190); return [contrast(r, 1.1) * .88 + glow, contrast(g, 1.1), contrast(b, 1.1) * 1.14 + 12 - glow * .5]; },
-  Flash: (r, g, b, x, y, w) => { const v = edge(x, y, w); return [(contrast(r, 1.32) + 6) * v, (contrast(g, 1.34) + 8) * v, (contrast(b, 1.38) + 14) * v]; },
+  Flash: (r, g, b, x, y, w, src, h) => { const v = edge(x, y, w, h); return [(contrast(r, 1.32) + 6) * v, (contrast(g, 1.34) + 8) * v, (contrast(b, 1.38) + 14) * v]; },
   Tungsten: (r, g, b) => [r * 1.08 + 14, g * 1.01 + 6, b * .82 + 10],
-  'Tri-X': (r, g, b, x, y, w) => { const l = contrast(luma(r, g, b), 1.56) * edge(x, y, w); return [l, l * .99, l * .96]; },
+  'Tri-X': (r, g, b, x, y, w, src, h) => { const l = contrast(luma(r, g, b), 1.56) * edge(x, y, w, h); return [l, l * .99, l * .96]; },
   Chrome: (r, g, b) => duo(luma(r, g, b), [18, 204, 216], [255, 74, 20]),
   Dither: (r, g, b, x, y) => luma(r, g, b) > [8, 136, 40, 168, 200, 72, 232, 104, 56, 184, 24, 152, 248, 120, 216, 88][(y & 3) * 4 + (x & 3)] ? [236, 232, 220] : [18, 18, 16],
   Chroma: (r, g, b, x, y, w, src) => { const n = Math.ceil(w / 69), line = y & 3 ? 1 : .8; return [at(src, w, Math.min(w - 1, x + n), y)[0] * 1.16 * line, g * .94 * line, at(src, w, Math.max(0, x - n), y)[2] * 1.22 * line]; },
@@ -140,15 +144,15 @@ const FILTERS = {
   Sepia: (r, g, b) => duo(luma(r, g, b), [40, 22, 10], [255, 236, 200]),
   Cool: (r, g, b) => [r * .85, g, b * 1.15 + 12],
   Rose: (r, g, b) => [r * 1.1 + 20, g * .95 + 6, b + 16],
-  Night: (r, g, b, x, y, w) => { const l = luma(r, g, b) * edge(x, y, w) * (y & 2 ? 1 : .75); return [l * .2, l * 1.25, l * .3]; },
+  Night: (r, g, b, x, y, w, src, h) => { const l = luma(r, g, b) * edge(x, y, w, h) * (y & 2 ? 1 : .75); return [l * .2, l * 1.25, l * .3]; },
   Pop: (r, g, b) => [r, g, b].map(v => Math.round(v / 85) * 85),
   Acid: (r, g, b) => [g * 1.3, b * 1.3, r * 1.3],
   Negative: (r, g, b) => [255 - r, 255 - g, 255 - b],
   Pixel: (r, g, b, x, y, w, src) => { const n = Math.ceil(w / 60); return at(src, w, x - x % n, y - y % n); },
   Mirror: (r, g, b, x, y, w, src) => at(src, w, Math.min(x, w - 1 - x), y),
-  Flip: (r, g, b, x, y, w, src) => at(src, w, x, Math.min(y, w - 1 - y)),
-  Quad: (r, g, b, x, y, w, src) => at(src, w, Math.min(x, w - 1 - x), Math.min(y, w - 1 - y)),
-  Tiles: (r, g, b, x, y, w, src) => at(src, w, (w / 3 | 0) + bounce(x, w / 3), (w / 3 | 0) + bounce(y, w / 3)),
+  Flip: (r, g, b, x, y, w, src, h) => at(src, w, x, Math.min(y, h - 1 - y)),
+  Quad: (r, g, b, x, y, w, src, h) => at(src, w, Math.min(x, w - 1 - x), Math.min(y, h - 1 - y)),
+  Tiles: (r, g, b, x, y, w, src, h) => at(src, w, (w / 3 | 0) + bounce(x, w / 3), (h / 2 - w / 6 | 0) + bounce(y, w / 3)),
   'Kaleido 6': kaleido(6),
   'Kaleido 8': kaleido(8),
   'Kaleido 12': kaleido(12)
@@ -165,7 +169,7 @@ async function startCamera() {
   stopCamera();
   try {
     video.srcObject = await navigator.mediaDevices.getUserMedia({
-      video: { facingMode: facing, width: { ideal: 720 }, height: { ideal: 720 } }
+      video: { facingMode: facing, width: { ideal: 1280 }, height: { ideal: 1280 } }
     });
     await video.play();
     $('message').hidden = true;
@@ -180,20 +184,20 @@ function stopCamera() {
 }
 
 function grab() {
-  const w = video.videoWidth, h = video.videoHeight, side = Math.min(w, h);
-  if (!side) return null;
+  const w = video.videoWidth, h = video.videoHeight, cw = Math.min(w, h * SIZE / H), ch = cw * H / SIZE;
+  if (!cw) return null;
   ctx.save();
   if (facing === 'user') { ctx.translate(SIZE, 0); ctx.scale(-1, 1); }
-  ctx.drawImage(video, (w - side) / 2, (h - side) / 2, side, side, 0, 0, SIZE, SIZE);
+  ctx.drawImage(video, (w - cw) / 2, (h - ch) / 2, cw, ch, 0, 0, SIZE, H);
   ctx.restore();
-  return ctx.getImageData(0, 0, SIZE, SIZE);
+  return ctx.getImageData(0, 0, SIZE, H);
 }
 
 function applyFilter(source, name = filter) {
-  const w = source.width, src = source.data, fn = FILTERS[name];
-  const out = new ImageData(new Uint8ClampedArray(src), w, w), d = out.data;
+  const w = source.width, h = source.height, src = source.data, fn = FILTERS[name];
+  const out = new ImageData(new Uint8ClampedArray(src), w, h), d = out.data;
   if (fn) for (let i = 0, p = 0; i < d.length; i += 4, p++)
-    [d[i], d[i + 1], d[i + 2]] = fn(src[i], src[i + 1], src[i + 2], p % w, p / w | 0, w, src);
+    [d[i], d[i + 1], d[i + 2]] = fn(src[i], src[i + 1], src[i + 2], p % w, p / w | 0, w, src, h);
   return out;
 }
 
@@ -210,22 +214,22 @@ function render(source, seed, time) {
   ctx.putImageData(image, 0, 0);
   if (leaks) drawLeaks(seed);
   if (stamp) drawStamp(time);
-  return ctx.getImageData(0, 0, SIZE, SIZE);
+  return ctx.getImageData(0, 0, SIZE, H);
 }
 
 function drawLeaks(seed) {
   ctx.save();
   ctx.globalCompositeOperation = 'screen';
-  const y = SIZE * (.35 + Math.sin(seed * .12) * .25);
+  const y = H * (.35 + Math.sin(seed * .12) * .25);
   const glow = ctx.createRadialGradient(0, y, 0, 0, y, SIZE * .75);
   glow.addColorStop(0, 'rgba(255,90,20,.75)');
   glow.addColorStop(.5, 'rgba(255,40,60,.25)');
   glow.addColorStop(1, 'rgba(0,0,0,0)');
   ctx.fillStyle = glow;
-  ctx.fillRect(0, 0, SIZE, SIZE);
+  ctx.fillRect(0, 0, SIZE, H);
   ctx.fillStyle = 'rgba(255,245,225,.6)';
-  const spot = n => Math.abs(noise[(seed * 131 + n * 977) & 65535] * 7919 + n * 6151 + seed * 3571) % SIZE;
-  for (let n = 0; n < 14; n++) ctx.fillRect(spot(n), spot(n + 20), n % 3 + 1, n % 5 ? 2 : 14);
+  const spot = n => Math.abs(noise[(seed * 131 + n * 977) & 65535] * 7919 + n * 6151 + seed * 3571);
+  for (let n = 0; n < 14; n++) ctx.fillRect(spot(n) % SIZE, spot(n + 20) % H, n % 3 + 1, n % 5 ? 2 : 14);
   ctx.restore();
 }
 
@@ -246,7 +250,7 @@ function drawStamp(time) {
   const widest = () => Math.max(...lines.map(line => ctx.measureText(line).width));
   while (widest() > SIZE - 48 && size > 18) { size -= 2; setFont(); }
   const gap = size * 1.3, block = gap * (lines.length - 1);
-  const top = Math.min(SIZE - 24 - size / 2 - block, Math.max(24 + size / 2, SIZE * place - block / 2));
+  const top = Math.min(H - 24 - size / 2 - block, Math.max(24 + size / 2, H * place - block / 2));
   const left = (SIZE - widest()) / 2;
   ctx.textBaseline = 'middle';
   ctx.fillStyle = color;
@@ -263,7 +267,8 @@ async function makeVideo() {
   if (!type || !canvas.captureStream) { button.textContent = 'Video not supported here'; return; }
   button.disabled = true;
   button.textContent = 'Recording…';
-  canvas.width = canvas.height = SIZE;
+  canvas.width = SIZE;
+  canvas.height = H;
   canvas.className = 'recorder';
   document.body.append(canvas);
   const pen = canvas.getContext('2d');
@@ -294,7 +299,7 @@ function drawThumbs() {
   if (!from || mode === 'shooting') return;
   const small = new ImageData(72, 72);
   for (let p = 0; p < 5184; p++) {
-    const j = (Math.floor(Math.floor(p / 72) * SIZE / 72) * SIZE + Math.floor((p % 72) * SIZE / 72)) * 4;
+    const j = (Math.floor((from.height - SIZE) / 2 + Math.floor(p / 72) * SIZE / 72) * SIZE + Math.floor((p % 72) * SIZE / 72)) * 4;
     small.data.set(from.data.subarray(j, j + 4), p * 4);
   }
   for (const b of $('filters').children)
@@ -443,19 +448,19 @@ function encodeGif(images, delay) {
   const bytes = [];
   const text = s => bytes.push(...[...s].map(c => c.charCodeAt(0)));
   const short = n => bytes.push(n & 255, n >> 8);
-  text('GIF89a'); short(SIZE); short(SIZE);
+  text('GIF89a'); short(SIZE); short(H);
   bytes.push(0xf7, 0, 0, ...palette.flat());
   bytes.push(0x21, 0xff, 11); text('NETSCAPE2.0'); bytes.push(3, 1, 0, 0, 0);
   const dither = [-4, 0, -3, 1, 2, -2, 3, -1, -3, 1, -4, 0, 3, -1, 2, -2];
   const clamp = v => v < 0 ? 0 : v > 255 ? 255 : v;
   for (const { data: d } of images) {
-    const pixels = new Uint8Array(SIZE * SIZE);
+    const pixels = new Uint8Array(SIZE * H);
     for (let p = 0; p < pixels.length; p++) {
       const n = dither[(p / SIZE & 3) * 4 + (p & 3)], i = p * 4;
       pixels[p] = nearest(clamp(d[i] + n), clamp(d[i + 1] + n), clamp(d[i + 2] + n));
     }
     bytes.push(0x21, 0xf9, 4, 0); short(delay); bytes.push(0, 0, 0x2c);
-    short(0); short(0); short(SIZE); short(SIZE); bytes.push(0, 8);
+    short(0); short(0); short(SIZE); short(H); bytes.push(0, 8);
     const data = lzw(pixels);
     for (let i = 0; i < data.length; i += 255) {
       const block = data.slice(i, i + 255);
@@ -513,10 +518,10 @@ function choice(id, options, pick) {
   };
 }
 const restamp = () => { if (mode === 'review') build(); };
-choice('timer', [['Timer off', 0], ['Timer 3s', 3], ['Timer 10s', 10]], v => timer = v);
+choice('timer', [['Timer off', 0], ['Timer 3 sec', 3], ['Timer 10 sec', 10]], v => timer = v);
 choice('grid', [['Grid off', false], ['Grid on', true]], v => $('lines').hidden = !v);
 choice('count-shots', [['5 frames', 5], ['8 frames', 8], ['10 frames', 10]], v => shotCount = v);
-choice('pace', [['Shot every 0.1s', 100], ['Shot every 0.25s', 250], ['Shot every 0.5s', 500]], v => pace = v);
+choice('pace', [['Shot every 0.1 sec', 100], ['Shot every 0.25 sec', 250], ['Shot every 0.5 sec', 500]], v => pace = v);
 choice('color', [['Mint', '#66ffc2'], ['White', '#fff'], ['Orange', '#ff8a1f'], ['Pink', '#ff6fb5']], v => { color = v; restamp(); });
 choice('place', [['Middle', .5], ['Bottom', 1], ['Top', 0]], v => { place = v; restamp(); });
 choice('format', [['Hour', 0], ['Hour and minutes', 1], ['Numbers', 2]], v => { format = v; restamp(); });
